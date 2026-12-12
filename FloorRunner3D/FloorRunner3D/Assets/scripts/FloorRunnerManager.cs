@@ -69,15 +69,93 @@ public class FloorRunnerManager : MonoBehaviour
         }
     }
 
-    void Update()
+    // void Update()
+    // {
+        // // Hỗ trợ phím mũi tên/Space để test nhanh ngay trên editor khi chưa bật webcam
+        // int activeLane = poseReceiver != null ? poseReceiver.currentLane : 1;
+        // bool activeJump = poseReceiver != null ? poseReceiver.isJumping : false;
+
+        // if (Input.GetKey(KeyCode.LeftArrow)) activeLane = 0;
+        // else if (Input.GetKey(KeyCode.RightArrow)) activeLane = 2;
+        // if (Input.GetKey(KeyCode.Space)) activeJump = true;
+
+        // if (_isGameOver)
+        // {
+            // if (Input.GetKeyDown(KeyCode.R)) StartGame();
+            // return;
+        // }
+
+        // // Âm thanh khi bắt đầu nhảy
+        // if (activeJump && !_prevJumping && sfxSource != null && jumpClip != null)
+            // sfxSource.PlayOneShot(jumpClip);
+        // _prevJumping = activeJump;
+
+        // // Di chuyển nhân vật mượt theo làn & độ cao nhảy
+        // if (playerVisual != null)
+        // {
+            // Vector3 targetPos = new Vector3(laneX[activeLane], activeJump ? 1.4f : 0.2f, playerZ);
+            // playerVisual.position = Vector3.Lerp(playerVisual.position, targetPos, Time.deltaTime * 15f);
+        // }
+
+        // // Sinh chướng ngại vật & xu
+        // _spawnTimer += Time.deltaTime;
+        // if (_spawnTimer >= spawnInterval)
+        // {
+            // _spawnTimer = 0f;
+            // SpawnItem();
+        // }
+
+        // float currentSpeed = baseSpeed + (_score * 0.02f);
+
+        // for (int i = _items.Count - 1; i >= 0; i--)
+        // {
+            // var item = _items[i];
+            // if (item.go == null) { _items.RemoveAt(i); continue; }
+
+            // item.go.transform.Translate(Vector3.back * currentSpeed * Time.deltaTime, Space.World);
+            // if (item.isCoin)
+                // item.go.transform.Rotate(Vector3.up * 180f * Time.deltaTime);
+
+            // float z = item.go.transform.position.z;
+
+            // // Vùng va chạm quanh playerZ
+            // if (!item.resolved && Mathf.Abs(z - playerZ) < 0.8f && item.lane == activeLane)
+            // {
+                // if (item.isCoin)
+                // {
+                    // item.resolved = true;
+                    // _score += 10;
+                    // UpdateScoreUI();
+                    // SpawnBurst(coinBurstPrefab, item.go.transform.position);
+                    // PlaySfx(coinClip);
+                    // Destroy(item.go);
+                    // _items.RemoveAt(i);
+                    // continue;
+                // }
+                // else if (!activeJump) // Chạm rào chắn khi không nhảy
+                // {
+                    // item.resolved = true;
+                    // SpawnBurst(hitBurstPrefab, item.go.transform.position);
+                    // PlaySfx(hitClip);
+                    // TriggerGameOver();
+                    // return;
+                // }
+            // }
+
+            // if (z < -4f)
+            // {
+                // Destroy(item.go);
+                // _items.RemoveAt(i);
+            // }
+        // }
+    // }
+	
+	void Update()
     {
-        // Hỗ trợ phím mũi tên/Space để test nhanh ngay trên editor khi chưa bật webcam
         int activeLane = poseReceiver != null ? poseReceiver.currentLane : 1;
-        bool activeJump = poseReceiver != null ? poseReceiver.isJumping : false;
 
         if (Input.GetKey(KeyCode.LeftArrow)) activeLane = 0;
         else if (Input.GetKey(KeyCode.RightArrow)) activeLane = 2;
-        if (Input.GetKey(KeyCode.Space)) activeJump = true;
 
         if (_isGameOver)
         {
@@ -85,15 +163,10 @@ public class FloorRunnerManager : MonoBehaviour
             return;
         }
 
-        // Âm thanh khi bắt đầu nhảy
-        if (activeJump && !_prevJumping && sfxSource != null && jumpClip != null)
-            sfxSource.PlayOneShot(jumpClip);
-        _prevJumping = activeJump;
-
-        // Di chuyển nhân vật mượt theo làn & độ cao nhảy
+        // Di chuyển nhân vật mượt theo làn (0, 1, 2) ở độ cao cố định trên mặt đường
         if (playerVisual != null)
         {
-            Vector3 targetPos = new Vector3(laneX[activeLane], activeJump ? 1.4f : 0.2f, playerZ);
+            Vector3 targetPos = new Vector3(laneX[activeLane], 0.2f, playerZ);
             playerVisual.position = Vector3.Lerp(playerVisual.position, targetPos, Time.deltaTime * 15f);
         }
 
@@ -118,7 +191,6 @@ public class FloorRunnerManager : MonoBehaviour
 
             float z = item.go.transform.position.z;
 
-            // Vùng va chạm quanh playerZ
             if (!item.resolved && Mathf.Abs(z - playerZ) < 0.8f && item.lane == activeLane)
             {
                 if (item.isCoin)
@@ -132,7 +204,7 @@ public class FloorRunnerManager : MonoBehaviour
                     _items.RemoveAt(i);
                     continue;
                 }
-                else if (!activeJump) // Chạm rào chắn khi không nhảy
+                else // Đụng rào chắn cùng làn (không còn nhảy qua được)
                 {
                     item.resolved = true;
                     SpawnBurst(hitBurstPrefab, item.go.transform.position);
@@ -149,6 +221,7 @@ public class FloorRunnerManager : MonoBehaviour
             }
         }
     }
+
 
     private void SpawnItem()
     {
