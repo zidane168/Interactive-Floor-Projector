@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using TMPro;
 using UnityEngine.UI;
 
 public class FloorRunnerManager : MonoBehaviour
@@ -27,7 +28,7 @@ public class FloorRunnerManager : MonoBehaviour
     public float playerZ = 0f;
     public float baseSpeed = 14f;
     public float spawnInterval = 1.15f;
-    public Text scoreText;
+    public TMP_Text scoreText;
     public GameObject gameOverPanel;
 
     private int _score = 0;

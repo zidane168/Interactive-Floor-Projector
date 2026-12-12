@@ -5,7 +5,6 @@ import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
-import numpy as np
 
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pose_landmarker_lite.task")
 UNITY_ADDR = ("127.0.0.1", 5055)
@@ -13,22 +12,15 @@ UNITY_ADDR = ("127.0.0.1", 5055)
 LEFT_HIP_IDX = 23
 RIGHT_HIP_IDX = 24
 
-# Ngưỡng đổi làn có vùng đệm (hysteresis) để tránh rung qua lại ở ranh giới
-# Khi đang ở làn 1 (Giữa): sang trái khi x < 0.36, sang phải khi x > 0.64
-# Khi đã sang làn 0 (Trái): chỉ quay lại làn 1 khi x > 0.42
-# Khi đã sang làn 2 (Phải): chỉ quay lại làn 1 khi x < 0.58
+# Độ rộng nửa làn tính từ tâm đứng chuẩn (0.50 sau khi bù lệch tâm)
+# Chỉnh tăng/giảm HALF_CENTER_WIDTH nếu muốn 3 làn rộng hơn hoặc hẹp hơn
+HALF_CENTER_WIDTH = 0.10
+HYSTERESIS_MARGIN = 0.03
+STABLE_FRAMES_REQUIRED = 2
 
-# LEFT_ENTER_X = 0.36
-LEFT_ENTER_X = 0.4
-LEFT_EXIT_X = 0.42
-# RIGHT_ENTER_X = 0.64
-RIGHT_ENTER_X = 0.60
-# RIGHT_EXIT_X = 0.58
-
-LEFT_EXIT_X = 0.44, 
-RIGHT_EXIT_X = 0.56
-
-STABLE_FRAMES_REQUIRED = 3  # Cần giữ ở vùng mới 3 frame liên tiếp mới chốt đổi làn
+# Bảng màu BGR trong OpenCV
+COLOR_GREEN = (0, 255, 0)  # Chưa detect người
+COLOR_RED = (0, 0, 255)    # Đã detect người & dấu hông báo làn
 
 
 def create_pose_landmarker():
@@ -48,39 +40,47 @@ def create_pose_landmarker():
 
 
 def compute_next_lane(x: float, current_lane: int) -> int:
+    left_enter = 0.5 - HALF_CENTER_WIDTH
+    left_exit = left_enter + HYSTERESIS_MARGIN
+    right_enter = 0.5 + HALF_CENTER_WIDTH
+    right_exit = right_enter - HYSTERESIS_MARGIN
+
     if current_lane == 1:
-        if x < LEFT_ENTER_X:
+        if x < left_enter:
             return 0
-        if x > RIGHT_ENTER_X:
+        if x > right_enter:
             return 2
         return 1
     elif current_lane == 0:
-        if x > LEFT_EXIT_X:
-            return 2 if x > RIGHT_ENTER_X else 1
+        if x > left_exit:
+            return 2 if x > right_enter else 1
         return 0
     else:  # current_lane == 2
-        if x < RIGHT_EXIT_X:
-            return 0 if x < LEFT_ENTER_X else 1
+        if x < right_exit:
+            return 0 if x < left_enter else 1
         return 2
 
 
-def draw_lane_guides(frame, current_lane: int):
+def draw_lane_guides(frame, current_lane: int, has_person: bool, center_offset: float):
     h, w, _ = frame.shape
-    x_l_enter = int(LEFT_ENTER_X * w)
-    x_r_enter = int(RIGHT_ENTER_X * w)
 
-    # Vẽ 2 đường ranh giới vùng giữa
+    # Quy đổi ranh giới về tọa độ khung hình thực tế theo độ lệch tâm hiện tại
+    x_l_enter = int(max(0.05, min(0.95, (0.5 - HALF_CENTER_WIDTH) + center_offset)) * w)
+    x_r_enter = int(max(0.05, min(0.95, (0.5 + HALF_CENTER_WIDTH) + center_offset)) * w)
+    x_mid = int(max(0.05, min(0.95, 0.5 + center_offset)) * w)
+
     cv2.line(frame, (x_l_enter, 0), (x_l_enter, h), (0, 255, 255), 2)
     cv2.line(frame, (x_r_enter, 0), (x_r_enter, h), (0, 255, 255), 2)
 
+    active_lane_color = COLOR_RED if has_person else COLOR_GREEN
     labels = [
-        ("LAN 0 (TRAI)", int(w * 0.18)),
-        ("LAN 1 (GIUA)", int(w * 0.50)),
-        ("LAN 2 (PHAI)", int(w * 0.82)),
+        ("LAN 0", int((x_l_enter) * 0.5)),
+        ("LAN 1", x_mid),
+        ("LAN 2", int((x_r_enter + w) * 0.5)),
     ]
     for idx, (text, lx) in enumerate(labels):
-        color = (0, 255, 0) if idx == current_lane else (200, 200, 200)
-        cv2.putText(frame, text, (lx - 70, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
+        color = active_lane_color if idx == current_lane else (200, 200, 200)
+        cv2.putText(frame, text, (lx - 35, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
 
 
 def main():
@@ -96,6 +96,9 @@ def main():
 
     smooth_x = None
     alpha = 0.35
+
+    center_x_offset = 0.0
+    has_calibrated_center = False
 
     current_lane = 1
     candidate_lane = 1
@@ -118,6 +121,7 @@ def main():
             result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
             has_person = False
+            hip_px = None
 
             if result.pose_landmarks and len(result.pose_landmarks) > 0:
                 landmarks = result.pose_landmarks[0]
@@ -133,7 +137,12 @@ def main():
                         raw_x = (left_hip.x + right_hip.x) / 2.0
                         raw_y = (left_hip.y + right_hip.y) / 2.0
 
-                        smooth_x = raw_x if smooth_x is None else (alpha * raw_x + (1.0 - alpha) * smooth_x)
+                        if not has_calibrated_center:
+                            center_x_offset = raw_x - 0.5
+                            has_calibrated_center = True
+
+                        adj_x = raw_x - center_x_offset
+                        smooth_x = adj_x if smooth_x is None else (alpha * adj_x + (1.0 - alpha) * smooth_x)
 
                         desired_lane = compute_next_lane(smooth_x, current_lane)
                         if desired_lane == candidate_lane:
@@ -145,10 +154,7 @@ def main():
                         if candidate_count >= STABLE_FRAMES_REQUIRED:
                             current_lane = candidate_lane
 
-                        # Vẽ điểm đánh dấu trung tâm hông để dễ căn chỉnh
-                        hx = int(smooth_x * w)
-                        hy = int(raw_y * h)
-                        cv2.circle(frame, (hx, hy), 10, (0, 255, 0), -1)
+                        hip_px = (int(raw_x * w), int(raw_y * h))
 
             if not has_person:
                 candidate_count = 0
@@ -157,14 +163,27 @@ def main():
             msg = f"lane:{current_lane},jump:0".encode("utf-8")
             sock.sendto(msg, UNITY_ADDR)
 
-            draw_lane_guides(frame, current_lane)
-            status = f"Lane: {current_lane} | Person: {'OK' if has_person else 'NO'}"
-            cv2.putText(frame, status, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+            draw_lane_guides(frame, current_lane, has_person, center_x_offset)
+
+            if has_person and hip_px is not None:
+                cv2.circle(frame, hip_px, 12, COLOR_RED, -1)
+                cv2.circle(frame, hip_px, 14, (255, 255, 255), 2)
+
+            status_color = COLOR_RED if has_person else COLOR_GREEN
+            status = f"Lane: {current_lane} | Person: {'OK' if has_person else 'NO'} | [C] Reset"
+            cv2.putText(frame, status, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.75, status_color, 2)
 
             cv2.imshow("Webcam Tracker -> Unity", frame)
 
-            if (cv2.waitKey(1) & 0xFF) == ord("q"):
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
                 break
+            elif key == ord("c"):
+                has_calibrated_center = False
+                smooth_x = None
+                current_lane = 1
+                candidate_lane = 1
+                candidate_count = 0
     finally:
         cap.release()
         cv2.destroyAllWindows()
