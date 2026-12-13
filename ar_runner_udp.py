@@ -1,195 +1,175 @@
 import os
+import cv2
+import json
 import socket
 import time
-import cv2
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pose_landmarker_lite.task")
-UNITY_ADDR = ("127.0.0.1", 5055)
+# --- CẤU HÌNH UDP ---
+UDP_IP = "127.0.0.1"
+UDP_PORT = 5055
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-LEFT_HIP_IDX = 23
-RIGHT_HIP_IDX = 24
-
-# Độ rộng nửa làn tính từ tâm đứng chuẩn (0.50 sau khi bù lệch tâm)
-# Chỉnh tăng/giảm HALF_CENTER_WIDTH nếu muốn 3 làn rộng hơn hoặc hẹp hơn
-HALF_CENTER_WIDTH = 0.10
-HYSTERESIS_MARGIN = 0.03
-STABLE_FRAMES_REQUIRED = 2
-
-# Bảng màu BGR trong OpenCV
-COLOR_GREEN = (0, 255, 0)  # Chưa detect người
-COLOR_RED = (0, 0, 255)    # Đã detect người & dấu hông báo làn
-
-
-def create_pose_landmarker():
-    if not os.path.exists(MODEL_PATH):
-        raise FileNotFoundError(f"Không tìm thấy model tại: {MODEL_PATH}")
-
-    base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
-    options = vision.PoseLandmarkerOptions(
-        base_options=base_options,
-        running_mode=vision.RunningMode.VIDEO,
-        num_poses=1,
-        min_pose_detection_confidence=0.6,
-        min_pose_presence_confidence=0.6,
-        min_tracking_confidence=0.6,
+# --- KIỂM TRA FILE MODEL .TASK ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join(BASE_DIR, "pose_landmarker_lite.task")
+if not os.path.exists(MODEL_PATH):
+    raise FileNotFoundError(
+        f"Khong tim thay model tai: {MODEL_PATH}\n"
+        "Hay tai 'pose_landmarker_lite.task' va dat cung thu muc voi ar_runner_udp.py."
     )
-    return vision.PoseLandmarker.create_from_options(options)
 
+# --- CẤU HÌNH WEBCAM REAL-TIME (KHÔNG BUFFER) ---
+cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+if not cap.isOpened():
+    cap = cv2.VideoCapture(0)
 
-def compute_next_lane(x: float, current_lane: int) -> int:
-    left_enter = 0.5 - HALF_CENTER_WIDTH
-    left_exit = left_enter + HYSTERESIS_MARGIN
-    right_enter = 0.5 + HALF_CENTER_WIDTH
-    right_exit = right_enter - HYSTERESIS_MARGIN
+cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)      # Chỉ giữ 1 frame mới nhất
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 360)
+cap.set(cv2.CAP_PROP_FPS, 60)
 
-    if current_lane == 1:
-        if x < left_enter:
-            return 0
-        if x > right_enter:
-            return 2
-        return 1
-    elif current_lane == 0:
-        if x > left_exit:
-            return 2 if x > right_enter else 1
-        return 0
-    else:  # current_lane == 2
-        if x < right_exit:
-            return 0 if x < left_enter else 1
-        return 2
+# --- CẤU HÌNH MEDIAPIPE POSE LANDMARKER (VIDEO MODE REAL-TIME) ---
+base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
+options = vision.PoseLandmarkerOptions(
+    base_options=base_options,
+    running_mode=vision.RunningMode.VIDEO,
+    num_poses=1,
+    min_pose_detection_confidence=0.5,
+    min_pose_presence_confidence=0.5,
+    min_tracking_confidence=0.5,
+)
+landmarker = vision.PoseLandmarker.create_from_options(options)
 
+# Các cặp nối xương cơ bản để vẽ khung xương lên cửa sổ preview
+POSE_CONNECTIONS = [
+    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
+    (11, 23), (12, 24), (23, 24),
+    (23, 25), (25, 27), (24, 26), (26, 28)
+]
 
-def draw_lane_guides(frame, current_lane: int, has_person: bool, center_offset: float):
+# --- THAM SỐ ĐIỀU KHIỂN 3 LÀN ---
+center_x = 0.5          # Vị trí tâm mặc định (bấm 'C' để căn lại theo người đứng)
+smooth_x = 0.5
+ALPHA = 0.72            # Hệ số phản hồi nhanh (0.7 - 0.8: gần như tức thì nhưng vẫn chống rung)
+LANE_THRESHOLD = 0.085  # Ngưỡng lệch sang trái/phải để đổi làn
+current_lane = 1        # 0: Trái, 1: Giữa, 2: Phải
+
+print("=== AR FLOOR RUNNER UDP (POSE LANDMARKER REAL-TIME) ===")
+print(" - Nhan 'C' de can tam vi tri dung giua")
+print(" - Nhan 'Q' hoac 'ESC' de thoat")
+
+start_time = time.perf_counter()
+last_timestamp_ms = -1
+prev_time = time.time()
+
+while cap.isOpened():
+    ret, frame = cap.read()
+    if not ret:
+        continue
+
+    # Lật gương để người chơi di chuyển thuận chiều mắt nhìn
+    frame = cv2.flip(frame, 1)
     h, w, _ = frame.shape
 
-    # Quy đổi ranh giới về tọa độ khung hình thực tế theo độ lệch tâm hiện tại
-    x_l_enter = int(max(0.05, min(0.95, (0.5 - HALF_CENTER_WIDTH) + center_offset)) * w)
-    x_r_enter = int(max(0.05, min(0.95, (0.5 + HALF_CENTER_WIDTH) + center_offset)) * w)
-    x_mid = int(max(0.05, min(0.95, 0.5 + center_offset)) * w)
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
-    cv2.line(frame, (x_l_enter, 0), (x_l_enter, h), (0, 255, 255), 2)
-    cv2.line(frame, (x_r_enter, 0), (x_r_enter, h), (0, 255, 255), 2)
+    # Timestamp tăng dần theo mili-giây cho RUNNING_MODE.VIDEO
+    timestamp_ms = int((time.perf_counter() - start_time) * 1000)
+    if timestamp_ms <= last_timestamp_ms:
+        timestamp_ms = last_timestamp_ms + 1
+    last_timestamp_ms = timestamp_ms
 
-    active_lane_color = COLOR_RED if has_person else COLOR_GREEN
-    labels = [
-        ("LAN 0", int((x_l_enter) * 0.5)),
-        ("LAN 1", x_mid),
-        ("LAN 2", int((x_r_enter + w) * 0.5)),
-    ]
-    for idx, (text, lx) in enumerate(labels):
-        color = active_lane_color if idx == current_lane else (200, 200, 200)
-        cv2.putText(frame, text, (lx - 35, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
+    result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
+    raw_x = smooth_x
+    detected = False
 
-def main():
-    landmarker = create_pose_landmarker()
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    if result.pose_landmarks and len(result.pose_landmarks) > 0:
+        landmarks = result.pose_landmarks[0]
 
-    cap = cv2.VideoCapture(0)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        # 23: LEFT_HIP, 24: RIGHT_HIP; dự phòng 11: LEFT_SHOULDER, 12: RIGHT_SHOULDER
+        left_hip = landmarks[23]
+        right_hip = landmarks[24]
+        hip_vis_l = left_hip.visibility if left_hip.visibility is not None else 1.0
+        hip_vis_r = right_hip.visibility if right_hip.visibility is not None else 1.0
 
-    start_time = time.time()
-    frame_idx = 0
+        if hip_vis_l > 0.4 and hip_vis_r > 0.4:
+            raw_x = (left_hip.x + right_hip.x) * 0.5
+            detected = True
+        else:
+            left_sh = landmarks[11]
+            right_sh = landmarks[12]
+            raw_x = (left_sh.x + right_sh.x) * 0.5
+            detected = True
 
-    smooth_x = None
-    alpha = 0.35
+        # Làm mượt phản hồi nhanh để không bị trễ
+        smooth_x = ALPHA * raw_x + (1.0 - ALPHA) * smooth_x
 
-    center_x_offset = 0.0
-    has_calibrated_center = False
+        # Tính độ lệch so với tâm đã calibrate
+        dx = smooth_x - center_x
+        if dx < -LANE_THRESHOLD:
+            current_lane = 0
+        elif dx > LANE_THRESHOLD:
+            current_lane = 2
+        else:
+            current_lane = 1
 
-    current_lane = 1
-    candidate_lane = 1
-    candidate_count = 0
+        # Vẽ điểm khớp và đường nối khung xương
+        for lm in landmarks:
+            px = int(lm.x * w)
+            py = int(lm.y * h)
+            if 0 <= px < w and 0 <= py < h:
+                cv2.circle(frame, (px, py), 3, (0, 255, 255), -1)
 
-    try:
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
+        for idx_a, idx_b in POSE_CONNECTIONS:
+            a = landmarks[idx_a]
+            b = landmarks[idx_b]
+            pa = (int(a.x * w), int(a.y * h))
+            pb = (int(b.x * w), int(b.y * h))
+            cv2.line(frame, pa, pb, (0, 220, 0), 2)
 
-            frame = cv2.flip(frame, 1)
-            h, w, _ = frame.shape
+    # Gửi gói tin JSON qua UDP sang Unity
+    payload = {
+        "lane": current_lane,
+        "x": round(smooth_x, 4),
+        "detected": detected
+    }
+    sock.sendto(json.dumps(payload).encode("utf-8"), (UDP_IP, UDP_PORT))
 
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+    # Vẽ vạch chia 3 làn trực quan trên cửa sổ webcam
+    cx_px = int(center_x * w)
+    left_bound = int((center_x - LANE_THRESHOLD) * w)
+    right_bound = int((center_x + LANE_THRESHOLD) * w)
+    cur_px = int(smooth_x * w)
 
-            frame_idx += 1
-            timestamp_ms = max(frame_idx * 33, int((time.time() - start_time) * 1000))
-            result = landmarker.detect_for_video(mp_image, timestamp_ms)
+    cv2.line(frame, (cx_px, 0), (cx_px, h), (255, 255, 0), 1)
+    cv2.line(frame, (left_bound, 0), (left_bound, h), (0, 200, 255), 2)
+    cv2.line(frame, (right_bound, 0), (right_bound, h), (0, 200, 255), 2)
+    cv2.circle(frame, (cur_px, h // 2), 10, (0, 255, 0), -1)
 
-            has_person = False
-            hip_px = None
+    fps = 1.0 / max(time.time() - prev_time, 1e-5)
+    prev_time = time.time()
 
-            if result.pose_landmarks and len(result.pose_landmarks) > 0:
-                landmarks = result.pose_landmarks[0]
-                if len(landmarks) > RIGHT_HIP_IDX:
-                    left_hip = landmarks[LEFT_HIP_IDX]
-                    right_hip = landmarks[RIGHT_HIP_IDX]
+    lane_names = ["TRAI (0)", "GIUA (1)", "PHAI (2)"]
+    cv2.putText(frame, f"Lane: {lane_names[current_lane]} | FPS: {int(fps)}", (15, 30),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
+    cv2.putText(frame, "Bam 'C' can tam | 'Q' thoat", (15, h - 15),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
 
-                    left_vis = getattr(left_hip, "visibility", 1.0)
-                    right_vis = getattr(right_hip, "visibility", 1.0)
+    cv2.imshow("AR Runner Pose Tracker", frame)
+    key = cv2.waitKey(1) & 0xFF
 
-                    if left_vis >= 0.5 and right_vis >= 0.5:
-                        has_person = True
-                        raw_x = (left_hip.x + right_hip.x) / 2.0
-                        raw_y = (left_hip.y + right_hip.y) / 2.0
+    if key in (ord('c'), ord('C')):
+        center_x = smooth_x
+        print(f"[CALIBRATED] Tam moi center_x = {center_x:.3f}")
+    elif key in (ord('q'), ord('Q'), 27):
+        break
 
-                        if not has_calibrated_center:
-                            center_x_offset = raw_x - 0.5
-                            has_calibrated_center = True
-
-                        adj_x = raw_x - center_x_offset
-                        smooth_x = adj_x if smooth_x is None else (alpha * adj_x + (1.0 - alpha) * smooth_x)
-
-                        desired_lane = compute_next_lane(smooth_x, current_lane)
-                        if desired_lane == candidate_lane:
-                            candidate_count += 1
-                        else:
-                            candidate_lane = desired_lane
-                            candidate_count = 1
-
-                        if candidate_count >= STABLE_FRAMES_REQUIRED:
-                            current_lane = candidate_lane
-
-                        hip_px = (int(raw_x * w), int(raw_y * h))
-
-            if not has_person:
-                candidate_count = 0
-
-            # Luôn gửi jump:0 vì đã bỏ tính năng nhảy
-            msg = f"lane:{current_lane},jump:0".encode("utf-8")
-            sock.sendto(msg, UNITY_ADDR)
-
-            draw_lane_guides(frame, current_lane, has_person, center_x_offset)
-
-            if has_person and hip_px is not None:
-                cv2.circle(frame, hip_px, 12, COLOR_RED, -1)
-                cv2.circle(frame, hip_px, 14, (255, 255, 255), 2)
-
-            status_color = COLOR_RED if has_person else COLOR_GREEN
-            status = f"Lane: {current_lane} | Person: {'OK' if has_person else 'NO'} | [C] Reset"
-            cv2.putText(frame, status, (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.75, status_color, 2)
-
-            cv2.imshow("Webcam Tracker -> Unity", frame)
-
-            key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
-                break
-            elif key == ord("c"):
-                has_calibrated_center = False
-                smooth_x = None
-                current_lane = 1
-                candidate_lane = 1
-                candidate_count = 0
-    finally:
-        cap.release()
-        cv2.destroyAllWindows()
-        landmarker.close()
-        sock.close()
-
-
-if __name__ == "__main__":
-    main()
+landmarker.close()
+cap.release()
+cv2.destroyAllWindows()
+sock.close()

@@ -1441,9 +1441,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b10f55f0443c78e41b32ffefd78af783, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PoseUdpReceiver
-  listenPort: 5055
+  port: 5055
   currentLane: 1
-  isJumping: 0
+  isDetected: 0
 --- !u!4 &619448069
 Transform:
   m_ObjectHideFlags: 0
@@ -1473,28 +1473,29 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d8b582774b1244b409bb6bde98acea5d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FloorRunnerManager
-  poseReceiver: {fileID: 619448068}
-  playerVisual: {fileID: 1510651915}
-  coinPrefab: {fileID: 7228555400468164541, guid: 19eb828d5fcd33741a57e447a156d06c, type: 3}
-  barrierPrefab: {fileID: 2955402121543431238, guid: 410fa2fd9899587498888ca393932fcf, type: 3}
-  coinBurstPrefab: {fileID: 1170746894289517245, guid: 6989a042e3b62f6429746f1b0f89af69, type: 3}
-  hitBurstPrefab: {fileID: 0}
-  bgmSource: {fileID: 841096156}
-  sfxSource: {fileID: 833167045}
-  canCanClip: {fileID: 8300000, guid: 02f35f8a5e98e8f49bfa72efd88e9b43, type: 3}
-  coinClip: {fileID: 8300000, guid: 33bbf43862a995e47bba4d83d96ac809, type: 3}
-  hitClip: {fileID: 8300000, guid: 7989991676938864da8b869aede0daf9, type: 3}
-  jumpClip: {fileID: 8300000, guid: 55f8bd48e366ef94584020030f5839b1, type: 3}
+  player: {fileID: 0}
+  udpReceiver: {fileID: 0}
+  allowKeyboardOverride: 1
   laneX:
   - -2.2
   - 0
   - 2
+  laneSwitchSpeed: 28
+  coinPrefab: {fileID: 7228555400468164541, guid: 19eb828d5fcd33741a57e447a156d06c, type: 3}
+  barrierPrefab: {fileID: 2955402121543431238, guid: 410fa2fd9899587498888ca393932fcf, type: 3}
   spawnZ: 35
-  playerZ: 0
-  baseSpeed: 14
+  despawnZ: -8
+  moveSpeed: 12
   spawnInterval: 1.15
+  coinCollectRadius: 1.1
+  barrierHitRadius: 0.95
   scoreText: {fileID: 1979440082}
   gameOverPanel: {fileID: 619907286}
+  coinCollectFx: {fileID: 0}
+  bgmSource: {fileID: 841096156}
+  sfxSource: {fileID: 833167045}
+  coinClip: {fileID: 8300000, guid: 33bbf43862a995e47bba4d83d96ac809, type: 3}
+  hitClip: {fileID: 8300000, guid: 7989991676938864da8b869aede0daf9, type: 3}
 --- !u!1 &619907286
 GameObject:
   m_ObjectHideFlags: 0
@@ -2831,7 +2832,7 @@ MeshRenderer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1510651911}
-  m_Enabled: 1
+  m_Enabled: 0
   m_CastShadows: 1
   m_ReceiveShadows: 1
   m_DynamicOccludee: 1
@@ -2893,7 +2894,8 @@ Transform:
   m_LocalPosition: {x: 0, y: 0.3, z: 0}
   m_LocalScale: {x: 0.8, y: 0.6, z: 0.8}
   m_ConstrainProportionsScale: 0
-  m_Children: []
+  m_Children:
+  - {fileID: 1713888114}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1523406254
@@ -3183,6 +3185,119 @@ MonoBehaviour:
   - {fileID: 594741107}
   - {fileID: 539047668}
   - {fileID: 1436111459}
+--- !u!1 &1713888113
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1713888114}
+  - component: {fileID: 1713888117}
+  - component: {fileID: 1713888116}
+  - component: {fileID: 1713888115}
+  m_Layer: 0
+  m_Name: PlayerIconQuad
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1713888114
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1713888113}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0.30070576, y: 0, z: 0, w: 0.953717}
+  m_LocalPosition: {x: 0, y: 0.5, z: 0}
+  m_LocalScale: {x: 1.2, y: 1.2, z: 1.2}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1510651915}
+  m_LocalEulerAnglesHint: {x: 35, y: 0, z: 0}
+--- !u!64 &1713888115
+MeshCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1713888113}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 0
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 5
+  m_Convex: 0
+  m_CookingOptions: 30
+  m_Mesh: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!23 &1713888116
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1713888113}
+  m_Enabled: 1
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 13af1df26b8d9694399b0717516d3a39, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1713888117
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1713888113}
+  m_Mesh: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
 --- !u!1 &1720253961
 GameObject:
   m_ObjectHideFlags: 0

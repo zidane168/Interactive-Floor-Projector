@@ -1,266 +1,243 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using TMPro;
-using UnityEngine.UI;
 
 public class FloorRunnerManager : MonoBehaviour
 {
-    [Header("References")]
-    public PoseUdpReceiver poseReceiver;
-    public Transform playerVisual;
+    [Header("Tham chiếu Player & UDP")]
+    public Transform player;
+    public PoseUdpReceiver udpReceiver;
+    public bool allowKeyboardOverride = true;
+
+    [Header("Thông số 3 làn chuẩn (-2.2, 0, 2.2)")]
+    public float[] laneX = new float[] { -2.2f, 0f, 2.2f };
+    public float laneSwitchSpeed = 28f; // Tốc độ lướt sang làn mới (cao = phản hồi tức thì)
+
+    [Header("Prefabs & Spawn")]
     public GameObject coinPrefab;
     public GameObject barrierPrefab;
-    public ParticleSystem coinBurstPrefab;
-    public ParticleSystem hitBurstPrefab;
+    public float spawnZ = 42f;
+    public float despawnZ = -8f;
+    public float moveSpeed = 12f;
+    public float spawnInterval = 1.15f;
 
-    [Header("Audio")]
+    [Header("Khoảng cách va chạm")]
+    public float coinCollectRadius = 1.1f;
+    public float barrierHitRadius = 0.95f;
+
+    [Header("UI & Hiệu ứng")]
+    public TextMeshProUGUI scoreText;
+    public GameObject gameOverPanel;
+    public ParticleSystem coinCollectFx;
+
+    [Header("Âm thanh")]
     public AudioSource bgmSource;
     public AudioSource sfxSource;
-    public AudioClip canCanClip;
     public AudioClip coinClip;
     public AudioClip hitClip;
-    public AudioClip jumpClip;
 
-    [Header("Track & Gameplay")]
-    public float[] laneX = { -2.2f, 0f, 2.2f };
-    public float spawnZ = 35f;
-    public float playerZ = 0f;
-    public float baseSpeed = 14f;
-    public float spawnInterval = 1.15f;
-    public TMP_Text scoreText;
-    public GameObject gameOverPanel;
+    private int targetLane = 1;
+    private int score = 0;
+    private bool isGameOver = false;
+    private float spawnTimer = 0f;
 
-    private int _score = 0;
-    private bool _isGameOver = false;
-    private bool _prevJumping = false;
-    private float _spawnTimer = 0f;
-    private readonly List<RunnerItem> _items = new List<RunnerItem>();
-
-    private class RunnerItem
-    {
-        public GameObject go;
-        public int lane;
-        public bool isCoin;
-        public bool resolved;
-    }
+    private readonly List<GameObject> activeCoins = new List<GameObject>();
+    private readonly List<GameObject> activeBarriers = new List<GameObject>();
 
     void Start()
     {
-        StartGame();
-    }
+        // Mở khóa FPS để giảm tối đa độ trễ hiển thị
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = 60;
 
-    public void StartGame()
-    {
-        foreach (var item in _items)
-            if (item.go != null) Destroy(item.go);
-        _items.Clear();
+        if (gameOverPanel != null)
+            gameOverPanel.SetActive(false);
 
-        _score = 0;
-        _isGameOver = false;
-        _spawnTimer = 0f;
         UpdateScoreUI();
-        if (gameOverPanel != null) gameOverPanel.SetActive(false);
 
-        if (bgmSource != null && canCanClip != null)
-        {
-            bgmSource.clip = canCanClip;
-            bgmSource.loop = true;
-            if (!bgmSource.isPlaying) bgmSource.Play();
-        }
+        if (bgmSource != null && !bgmSource.isPlaying)
+            bgmSource.Play();
     }
 
-    // void Update()
-    // {
-        // // Hỗ trợ phím mũi tên/Space để test nhanh ngay trên editor khi chưa bật webcam
-        // int activeLane = poseReceiver != null ? poseReceiver.currentLane : 1;
-        // bool activeJump = poseReceiver != null ? poseReceiver.isJumping : false;
-
-        // if (Input.GetKey(KeyCode.LeftArrow)) activeLane = 0;
-        // else if (Input.GetKey(KeyCode.RightArrow)) activeLane = 2;
-        // if (Input.GetKey(KeyCode.Space)) activeJump = true;
-
-        // if (_isGameOver)
-        // {
-            // if (Input.GetKeyDown(KeyCode.R)) StartGame();
-            // return;
-        // }
-
-        // // Âm thanh khi bắt đầu nhảy
-        // if (activeJump && !_prevJumping && sfxSource != null && jumpClip != null)
-            // sfxSource.PlayOneShot(jumpClip);
-        // _prevJumping = activeJump;
-
-        // // Di chuyển nhân vật mượt theo làn & độ cao nhảy
-        // if (playerVisual != null)
-        // {
-            // Vector3 targetPos = new Vector3(laneX[activeLane], activeJump ? 1.4f : 0.2f, playerZ);
-            // playerVisual.position = Vector3.Lerp(playerVisual.position, targetPos, Time.deltaTime * 15f);
-        // }
-
-        // // Sinh chướng ngại vật & xu
-        // _spawnTimer += Time.deltaTime;
-        // if (_spawnTimer >= spawnInterval)
-        // {
-            // _spawnTimer = 0f;
-            // SpawnItem();
-        // }
-
-        // float currentSpeed = baseSpeed + (_score * 0.02f);
-
-        // for (int i = _items.Count - 1; i >= 0; i--)
-        // {
-            // var item = _items[i];
-            // if (item.go == null) { _items.RemoveAt(i); continue; }
-
-            // item.go.transform.Translate(Vector3.back * currentSpeed * Time.deltaTime, Space.World);
-            // if (item.isCoin)
-                // item.go.transform.Rotate(Vector3.up * 180f * Time.deltaTime);
-
-            // float z = item.go.transform.position.z;
-
-            // // Vùng va chạm quanh playerZ
-            // if (!item.resolved && Mathf.Abs(z - playerZ) < 0.8f && item.lane == activeLane)
-            // {
-                // if (item.isCoin)
-                // {
-                    // item.resolved = true;
-                    // _score += 10;
-                    // UpdateScoreUI();
-                    // SpawnBurst(coinBurstPrefab, item.go.transform.position);
-                    // PlaySfx(coinClip);
-                    // Destroy(item.go);
-                    // _items.RemoveAt(i);
-                    // continue;
-                // }
-                // else if (!activeJump) // Chạm rào chắn khi không nhảy
-                // {
-                    // item.resolved = true;
-                    // SpawnBurst(hitBurstPrefab, item.go.transform.position);
-                    // PlaySfx(hitClip);
-                    // TriggerGameOver();
-                    // return;
-                // }
-            // }
-
-            // if (z < -4f)
-            // {
-                // Destroy(item.go);
-                // _items.RemoveAt(i);
-            // }
-        // }
-    // }
-	
-	void Update()
+    void Update()
     {
-        int activeLane = poseReceiver != null ? poseReceiver.currentLane : 1;
-
-        if (Input.GetKey(KeyCode.LeftArrow)) activeLane = 0;
-        else if (Input.GetKey(KeyCode.RightArrow)) activeLane = 2;
-
-        if (_isGameOver)
+        // Bấm R bất cứ lúc nào để chơi lại
+        if (Input.GetKeyDown(KeyCode.R))
         {
-            if (Input.GetKeyDown(KeyCode.R)) StartGame();
+            RestartGame();
             return;
         }
 
-        // Di chuyển nhân vật mượt theo làn (0, 1, 2) ở độ cao cố định trên mặt đường
-        if (playerVisual != null)
+        if (isGameOver) return;
+
+        HandleLaneInput();
+        MovePlayerToLane();
+        HandleSpawning();
+        UpdateObjects();
+    }
+
+    private void HandleLaneInput()
+    {
+        // Nhận làn từ Python UDP nếu đang phát hiện người chơi
+        if (udpReceiver != null && udpReceiver.isDetected)
         {
-            Vector3 targetPos = new Vector3(laneX[activeLane], 0.2f, playerZ);
-            playerVisual.position = Vector3.Lerp(playerVisual.position, targetPos, Time.deltaTime * 15f);
+            targetLane = Mathf.Clamp(udpReceiver.currentLane, 0, laneX.Length - 1);
         }
 
-        // Sinh chướng ngại vật & xu
-        _spawnTimer += Time.deltaTime;
-        if (_spawnTimer >= spawnInterval)
+        // Hỗ trợ phím mũi tên / A-D để test nhanh trên máy tính
+        if (allowKeyboardOverride)
         {
-            _spawnTimer = 0f;
-            SpawnItem();
-        }
-
-        float currentSpeed = baseSpeed + (_score * 0.02f);
-
-        for (int i = _items.Count - 1; i >= 0; i--)
-        {
-            var item = _items[i];
-            if (item.go == null) { _items.RemoveAt(i); continue; }
-
-            item.go.transform.Translate(Vector3.back * currentSpeed * Time.deltaTime, Space.World);
-            if (item.isCoin)
-                item.go.transform.Rotate(Vector3.up * 180f * Time.deltaTime);
-
-            float z = item.go.transform.position.z;
-
-            if (!item.resolved && Mathf.Abs(z - playerZ) < 0.8f && item.lane == activeLane)
+            if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A))
             {
-                if (item.isCoin)
-                {
-                    item.resolved = true;
-                    _score += 10;
-                    UpdateScoreUI();
-                    SpawnBurst(coinBurstPrefab, item.go.transform.position);
-                    PlaySfx(coinClip);
-                    Destroy(item.go);
-                    _items.RemoveAt(i);
-                    continue;
-                }
-                else // Đụng rào chắn cùng làn (không còn nhảy qua được)
-                {
-                    item.resolved = true;
-                    SpawnBurst(hitBurstPrefab, item.go.transform.position);
-                    PlaySfx(hitClip);
-                    TriggerGameOver();
-                    return;
-                }
+                targetLane = Mathf.Max(0, targetLane - 1);
             }
-
-            if (z < -4f)
+            else if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D))
             {
-                Destroy(item.go);
-                _items.RemoveAt(i);
+                targetLane = Mathf.Min(laneX.Length - 1, targetLane + 1);
             }
         }
     }
 
-
-    private void SpawnItem()
+    private void MovePlayerToLane()
     {
-        int lane = UnityEngine.Random.Range(0, 3);
-        bool isCoin = UnityEngine.Random.value < 0.45f;
-        GameObject prefab = isCoin ? coinPrefab : barrierPrefab;
-        float yPos = isCoin ? 0.8f : 0.5f;
+        if (player == null) return;
 
-        GameObject go = Instantiate(prefab, new Vector3(laneX[lane], yPos, spawnZ), Quaternion.identity);
-        _items.Add(new RunnerItem { go = go, lane = lane, isCoin = isCoin, resolved = false });
+        Vector3 pos = player.position;
+        float desiredX = laneX[targetLane];
+        pos.x = Mathf.MoveTowards(pos.x, desiredX, laneSwitchSpeed * Time.deltaTime);
+        player.position = pos;
     }
 
-    private void SpawnBurst(ParticleSystem burstPrefab, Vector3 pos)
+    private void HandleSpawning()
     {
-        if (burstPrefab == null) return;
-        ParticleSystem ps = Instantiate(burstPrefab, pos, Quaternion.identity);
-        ps.Play();
-        Destroy(ps.gameObject, ps.main.duration + ps.main.startLifetime.constantMax + 0.5f);
+        spawnTimer += Time.deltaTime;
+        if (spawnTimer < spawnInterval) return;
+        spawnTimer = 0f;
+
+        int barrierLane = Random.Range(0, laneX.Length);
+        int coinLane = Random.Range(0, laneX.Length);
+
+        // Đảm bảo Coin không bao giờ trùng làn với Barrier cùng hàng
+        if (coinLane == barrierLane)
+        {
+            coinLane = (barrierLane + Random.Range(1, laneX.Length)) % laneX.Length;
+        }
+
+        if (barrierPrefab != null)
+        {
+            Vector3 bPos = new Vector3(laneX[barrierLane], 0f, spawnZ);
+            GameObject b = Instantiate(barrierPrefab, bPos, Quaternion.identity);
+            activeBarriers.Add(b);
+        }
+
+        if (coinPrefab != null)
+        {
+            Vector3 cPos = new Vector3(laneX[coinLane], 0.45f, spawnZ);
+            GameObject c = Instantiate(coinPrefab, cPos, Quaternion.identity);
+            activeCoins.Add(c);
+        }
     }
 
-    private void PlaySfx(AudioClip clip)
+    private void UpdateObjects()
     {
-        if (sfxSource != null && clip != null)
-            sfxSource.PlayOneShot(clip);
+        float step = moveSpeed * Time.deltaTime;
+        Vector3 pPos = player != null ? player.position : Vector3.zero;
+
+        // Cập nhật đồng xu
+        for (int i = activeCoins.Count - 1; i >= 0; i--)
+        {
+            GameObject coin = activeCoins[i];
+            if (coin == null)
+            {
+                activeCoins.RemoveAt(i);
+                continue;
+            }
+
+            coin.transform.Translate(Vector3.back * step, Space.World);
+            coin.transform.Rotate(Vector3.up, 150f * Time.deltaTime, Space.World);
+
+            // Kiểm tra ăn xu theo khoảng cách ngang X và dọc Z
+            if (Mathf.Abs(coin.transform.position.x - pPos.x) < coinCollectRadius &&
+                Mathf.Abs(coin.transform.position.z - pPos.z) < coinCollectRadius)
+            {
+                OnCollectCoin(coin.transform.position);
+                Destroy(coin);
+                activeCoins.RemoveAt(i);
+                continue;
+            }
+
+            if (coin.transform.position.z < despawnZ)
+            {
+                Destroy(coin);
+                activeCoins.RemoveAt(i);
+            }
+        }
+
+        // Cập nhật chướng ngại vật (Barrier)
+        for (int i = activeBarriers.Count - 1; i >= 0; i--)
+        {
+            GameObject barrier = activeBarriers[i];
+            if (barrier == null)
+            {
+                activeBarriers.RemoveAt(i);
+                continue;
+            }
+
+            barrier.transform.Translate(Vector3.back * step, Space.World);
+
+            if (Mathf.Abs(barrier.transform.position.x - pPos.x) < barrierHitRadius &&
+                Mathf.Abs(barrier.transform.position.z - pPos.z) < barrierHitRadius)
+            {
+                TriggerGameOver();
+                return;
+            }
+
+            if (barrier.transform.position.z < despawnZ)
+            {
+                Destroy(barrier);
+                activeBarriers.RemoveAt(i);
+            }
+        }
     }
 
-    private void UpdateScoreUI()
+    private void OnCollectCoin(Vector3 pos)
     {
-        if (scoreText != null) scoreText.text = $"ĐIỂM: {_score}";
+        score += 10;
+        UpdateScoreUI();
+
+        if (coinCollectFx != null)
+        {
+            coinCollectFx.transform.position = pos;
+            coinCollectFx.Play();
+        }
+
+        if (sfxSource != null && coinClip != null)
+            sfxSource.PlayOneShot(coinClip);
     }
 
     private void TriggerGameOver()
     {
-        _isGameOver = true;
+        isGameOver = true;
 
-        if (bgmSource != null && bgmSource.isPlaying)
+        if (bgmSource != null)
             bgmSource.Stop();
 
-        if (gameOverPanel != null) gameOverPanel.SetActive(true);
+        if (sfxSource != null && hitClip != null)
+            sfxSource.PlayOneShot(hitClip);
+
+        if (gameOverPanel != null)
+            gameOverPanel.SetActive(true);
+    }
+
+    private void UpdateScoreUI()
+    {
+        if (scoreText != null)
+            scoreText.text = $"SCORE: {score}";
+    }
+
+    public void RestartGame()
+    {
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 }
