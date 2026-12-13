@@ -26,12 +26,12 @@ cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
 if not cap.isOpened():
     cap = cv2.VideoCapture(0)
 
-cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)      # Chỉ giữ 1 frame mới nhất
+cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 360)
 cap.set(cv2.CAP_PROP_FPS, 60)
 
-# --- CẤU HÌNH MEDIAPIPE POSE LANDMARKER (VIDEO MODE REAL-TIME) ---
+# --- CẤU HÌNH MEDIAPIPE POSE LANDMARKER ---
 base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
 options = vision.PoseLandmarkerOptions(
     base_options=base_options,
@@ -43,22 +43,51 @@ options = vision.PoseLandmarkerOptions(
 )
 landmarker = vision.PoseLandmarker.create_from_options(options)
 
-# Các cặp nối xương cơ bản để vẽ khung xương lên cửa sổ preview
 POSE_CONNECTIONS = [
     (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
     (11, 23), (12, 24), (23, 24),
     (23, 25), (25, 27), (24, 26), (26, 28)
 ]
 
-# --- THAM SỐ ĐIỀU KHIỂN 3 LÀN ---
-center_x = 0.5          # Vị trí tâm mặc định (bấm 'C' để căn lại theo người đứng)
+# --- THAM SỐ ĐIỀU KHIỂN 3 LÀN DỨT KHOÁT ---
+center_x = 0.5            # Tâm chuẩn (nhấn 'C' khi đứng ở làn Giữa)
 smooth_x = 0.5
-ALPHA = 0.72            # Hệ số phản hồi nhanh (0.7 - 0.8: gần như tức thì nhưng vẫn chống rung)
-LANE_THRESHOLD = 0.085  # Ngưỡng lệch sang trái/phải để đổi làn
-current_lane = 1        # 0: Trái, 1: Giữa, 2: Phải
+ALPHA = 0.75              # Độ bám chuyển động nhanh (0.7 - 0.85)
+ENTER_THRESHOLD = 0.10    # Bước lệch quá ngưỡng này mới chốt sang làn Trái (0) hoặc Phải (2)
+EXIT_THRESHOLD = 0.065    # Quay về trong khoảng này mới chốt trả về làn Giữa (1)
+CONFIRM_FRAMES = 2        # Số frame liên tiếp xác nhận trước khi đổi làn
 
-print("=== AR FLOOR RUNNER UDP (POSE LANDMARKER REAL-TIME) ===")
-print(" - Nhan 'C' de can tam vi tri dung giua")
+current_lane = 1          # 0: Trái, 1: Giữa, 2: Phải
+candidate_lane = 1
+candidate_count = 0
+
+
+def decide_decisive_lane(dx: float, active_lane: int) -> int:
+    """Chốt làn dứt khoát có vùng đệm chống rung (hysteresis)."""
+    if active_lane == 1:
+        if dx < -ENTER_THRESHOLD:
+            return 0
+        if dx > ENTER_THRESHOLD:
+            return 2
+        return 1
+    elif active_lane == 0:
+        # Đang ở làn Trái (0): về gần tâm mới sang Giữa (1); lệch hẳn sang phải mới sang Phải (2)
+        if dx > ENTER_THRESHOLD:
+            return 2
+        if dx > -EXIT_THRESHOLD:
+            return 1
+        return 0
+    else:  # active_lane == 2
+        # Đang ở làn Phải (2): về gần tâm mới sang Giữa (1); lệch hẳn sang trái mới sang Trái (0)
+        if dx < -ENTER_THRESHOLD:
+            return 0
+        if dx < EXIT_THRESHOLD:
+            return 1
+        return 2
+
+
+print("=== AR FLOOR RUNNER UDP (DECISIVE 3-LANE) ===")
+print(" - Dung o lan GIUA va nhan 'C' de can tam")
 print(" - Nhan 'Q' hoac 'ESC' de thoat")
 
 start_time = time.perf_counter()
@@ -70,14 +99,12 @@ while cap.isOpened():
     if not ret:
         continue
 
-    # Lật gương để người chơi di chuyển thuận chiều mắt nhìn
     frame = cv2.flip(frame, 1)
     h, w, _ = frame.shape
 
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
-    # Timestamp tăng dần theo mili-giây cho RUNNING_MODE.VIDEO
     timestamp_ms = int((time.perf_counter() - start_time) * 1000)
     if timestamp_ms <= last_timestamp_ms:
         timestamp_ms = last_timestamp_ms + 1
@@ -91,7 +118,6 @@ while cap.isOpened():
     if result.pose_landmarks and len(result.pose_landmarks) > 0:
         landmarks = result.pose_landmarks[0]
 
-        # 23: LEFT_HIP, 24: RIGHT_HIP; dự phòng 11: LEFT_SHOULDER, 12: RIGHT_SHOULDER
         left_hip = landmarks[23]
         right_hip = landmarks[24]
         hip_vis_l = left_hip.visibility if left_hip.visibility is not None else 1.0
@@ -106,19 +132,19 @@ while cap.isOpened():
             raw_x = (left_sh.x + right_sh.x) * 0.5
             detected = True
 
-        # Làm mượt phản hồi nhanh để không bị trễ
         smooth_x = ALPHA * raw_x + (1.0 - ALPHA) * smooth_x
-
-        # Tính độ lệch so với tâm đã calibrate
         dx = smooth_x - center_x
-        if dx < -LANE_THRESHOLD:
-            current_lane = 0
-        elif dx > LANE_THRESHOLD:
-            current_lane = 2
-        else:
-            current_lane = 1
 
-        # Vẽ điểm khớp và đường nối khung xương
+        desired_lane = decide_decisive_lane(dx, current_lane)
+        if desired_lane == candidate_lane:
+            candidate_count += 1
+        else:
+            candidate_lane = desired_lane
+            candidate_count = 1
+
+        if candidate_count >= CONFIRM_FRAMES and current_lane != candidate_lane:
+            current_lane = candidate_lane
+
         for lm in landmarks:
             px = int(lm.x * w)
             py = int(lm.y * h)
@@ -132,7 +158,6 @@ while cap.isOpened():
             pb = (int(b.x * w), int(b.y * h))
             cv2.line(frame, pa, pb, (0, 220, 0), 2)
 
-    # Gửi gói tin JSON qua UDP sang Unity
     payload = {
         "lane": current_lane,
         "x": round(smooth_x, 4),
@@ -140,15 +165,19 @@ while cap.isOpened():
     }
     sock.sendto(json.dumps(payload).encode("utf-8"), (UDP_IP, UDP_PORT))
 
-    # Vẽ vạch chia 3 làn trực quan trên cửa sổ webcam
+    # Vẽ vạch tâm, vạch thoát làn và vạch chốt vào làn
     cx_px = int(center_x * w)
-    left_bound = int((center_x - LANE_THRESHOLD) * w)
-    right_bound = int((center_x + LANE_THRESHOLD) * w)
+    enter_l_px = int((center_x - ENTER_THRESHOLD) * w)
+    enter_r_px = int((center_x + ENTER_THRESHOLD) * w)
+    exit_l_px = int((center_x - EXIT_THRESHOLD) * w)
+    exit_r_px = int((center_x + EXIT_THRESHOLD) * w)
     cur_px = int(smooth_x * w)
 
     cv2.line(frame, (cx_px, 0), (cx_px, h), (255, 255, 0), 1)
-    cv2.line(frame, (left_bound, 0), (left_bound, h), (0, 200, 255), 2)
-    cv2.line(frame, (right_bound, 0), (right_bound, h), (0, 200, 255), 2)
+    cv2.line(frame, (exit_l_px, 0), (exit_l_px, h), (180, 180, 180), 1)
+    cv2.line(frame, (exit_r_px, 0), (exit_r_px, h), (180, 180, 180), 1)
+    cv2.line(frame, (enter_l_px, 0), (enter_l_px, h), (0, 180, 255), 2)
+    cv2.line(frame, (enter_r_px, 0), (enter_r_px, h), (0, 180, 255), 2)
     cv2.circle(frame, (cur_px, h // 2), 10, (0, 255, 0), -1)
 
     fps = 1.0 / max(time.time() - prev_time, 1e-5)
@@ -165,6 +194,9 @@ while cap.isOpened():
 
     if key in (ord('c'), ord('C')):
         center_x = smooth_x
+        current_lane = 1
+        candidate_lane = 1
+        candidate_count = 0
         print(f"[CALIBRATED] Tam moi center_x = {center_x:.3f}")
     elif key in (ord('q'), ord('Q'), 27):
         break

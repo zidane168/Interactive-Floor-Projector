@@ -20,7 +20,10 @@ public class FloorRunnerManager : MonoBehaviour
     public float spawnZ = 42f;
     public float despawnZ = -8f;
     public float moveSpeed = 12f;
-    public float spawnInterval = 1.15f;
+    public float spawnInterval = 2.0f;
+	
+	[Range(0f, 1f)]
+	public float barrierSpawnChance = 0.25f; // Tỷ lệ có rào chắn mỗi lượt (0.55 = ít hơn)
 
     [Header("Khoảng cách va chạm")]
     public float coinCollectRadius = 1.1f;
@@ -99,15 +102,32 @@ public class FloorRunnerManager : MonoBehaviour
         }
     }
 
-    private void MovePlayerToLane()
-    {
-        if (player == null) return;
+    // private void MovePlayerToLane()
+    // {
+        // if (player == null) return;
 
-        Vector3 pos = player.position;
-        float desiredX = laneX[targetLane];
-        pos.x = Mathf.MoveTowards(pos.x, desiredX, laneSwitchSpeed * Time.deltaTime);
-        player.position = pos;
-    }
+        // Vector3 pos = player.position;
+        // float desiredX = laneX[targetLane];
+        // pos.x = Mathf.MoveTowards(pos.x, desiredX, laneSwitchSpeed * Time.deltaTime);
+        // player.position = pos;
+    // }
+	
+	private void MovePlayerToLane()
+	{
+		if (player == null || laneX == null || laneX.Length == 0) return;
+
+		int safeLane = Mathf.Clamp(targetLane, 0, laneX.Length - 1);
+		float desiredX = laneX[safeLane];
+		Vector3 pos = player.position;
+
+		pos.x = Mathf.MoveTowards(pos.x, desiredX, laneSwitchSpeed * Time.deltaTime);
+		if (Mathf.Abs(pos.x - desiredX) < 0.01f)
+		{
+			pos.x = desiredX;
+		}
+
+		player.position = pos;
+	}
 
     private void HandleSpawning()
     {
@@ -124,12 +144,12 @@ public class FloorRunnerManager : MonoBehaviour
             coinLane = (barrierLane + Random.Range(1, laneX.Length)) % laneX.Length;
         }
 
-        if (barrierPrefab != null)
-        {
-            Vector3 bPos = new Vector3(laneX[barrierLane], 0f, spawnZ);
-            GameObject b = Instantiate(barrierPrefab, bPos, Quaternion.identity);
-            activeBarriers.Add(b);
-        }
+        if (barrierPrefab != null && Random.value <= barrierSpawnChance)
+		{
+			Vector3 bPos = new Vector3(laneX[barrierLane], 0f, spawnZ);
+			GameObject b = Instantiate(barrierPrefab, bPos, Quaternion.identity);
+			activeBarriers.Add(b);
+		}
 
         if (coinPrefab != null)
         {
