@@ -69,10 +69,10 @@ public class FloorRunnerManager : MonoBehaviour
         ApplyThemeAndBuildScenery();
         ResetRunStats(startMusic: true);
     }
-
-    private void Update()
+	
+	private void Update()
     {
-        // Khi đang thua: chỉ lắng nghe phím R để chơi lại, không tăng score/km/thời gian
+        // Khi đang thua: chỉ lắng nghe phím R để chơi lại; cảnh, score, km, thời gian và nhạc đều dừng hẳn
         if (isGameOver)
         {
             if (Input.GetKeyDown(KeyCode.R))
@@ -94,7 +94,7 @@ public class FloorRunnerManager : MonoBehaviour
         HandleSpawning();
         UpdateObjectsAndCollisions();
         UpdateSceneryMovement();
-    }
+    } 
 
     public void ResetRunStats(bool startMusic)
     {
