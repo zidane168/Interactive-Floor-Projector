@@ -1472,6 +1472,7 @@ MonoBehaviour:
   despawnZ: -8
   moveSpeed: 12
   spawnInterval: 1.15
+  barrierSpawnChance: 0.25
   coinCollectRadius: 1.1
   barrierHitRadius: 0.95
   scoreText: {fileID: 1979440082}
@@ -1943,7 +1944,7 @@ AudioSource:
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
   m_audioClip: {fileID: 0}
-  m_Resource: {fileID: 0}
+  m_Resource: {fileID: 8300000, guid: 02f35f8a5e98e8f49bfa72efd88e9b43, type: 3}
   m_PlayOnAwake: 1
   m_Volume: 0.35
   m_Pitch: 1
@@ -2668,6 +2669,7 @@ MonoBehaviour:
   despawnZ: -8
   moveSpeed: 12
   spawnInterval: 1.15
+  barrierSpawnChance: 0.25
   coinCollectRadius: 1.1
   barrierHitRadius: 0.95
   scoreText: {fileID: 1979440082}
