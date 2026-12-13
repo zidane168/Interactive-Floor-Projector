@@ -27,7 +27,7 @@ public class FloorRunnerManager : MonoBehaviour
     public float spawnZ = 42f;
     public float despawnZ = -8f;
     public float moveSpeed = 12f;
-    public float spawnInterval = 2.0f;
+    public float spawnInterval = 0.2f;
     [Range(0f, 1f)]
     public float barrierSpawnChance = 0.55f;
 
@@ -48,9 +48,9 @@ public class FloorRunnerManager : MonoBehaviour
 
     [Header("Cảnh quan môi trường")]
     public EnvironmentTheme selectedTheme = EnvironmentTheme.Forest;
-    public bool autoGenerateScenery = true;
-    public int sceneryPairsCount = 14;
-    public float scenerySpacing = 5.5f;
+    public bool autoGenerateScenery = false; // Mặc định tắt để tránh double với cảnh sẵn có
+    public int sceneryPairsCount = 12;
+    public float scenerySpacing = 6f;
 
     private int targetLane = 1;
     private int score = 0;
@@ -66,13 +66,14 @@ public class FloorRunnerManager : MonoBehaviour
 
     private void Start()
     {
-        ApplyThemeAndBuildScenery();
+        if (autoGenerateScenery)
+            ApplyThemeAndBuildScenery();
+
         ResetRunStats(startMusic: true);
     }
-	
-	private void Update()
+
+    private void Update()
     {
-        // Khi đang thua: chỉ lắng nghe phím R để chơi lại; cảnh, score, km, thời gian và nhạc đều dừng hẳn
         if (isGameOver)
         {
             if (Input.GetKeyDown(KeyCode.R))
@@ -82,19 +83,19 @@ public class FloorRunnerManager : MonoBehaviour
             return;
         }
 
-        // Cộng dồn thời gian (mili-giây) và quãng đường (km) khi đang chạy
         elapsedTime += Time.deltaTime;
         float simulatedSpeedKmh = moveSpeed * 3.0f;
         distanceKm += (simulatedSpeedKmh / 3600f) * Time.deltaTime;
-
         UpdateHudUI();
 
         HandleLaneInput();
         MovePlayerToLane();
         HandleSpawning();
         UpdateObjectsAndCollisions();
-        UpdateSceneryMovement();
-    } 
+
+        if (autoGenerateScenery)
+            UpdateSceneryMovement();
+    }
 
     public void ResetRunStats(bool startMusic)
     {
@@ -339,22 +340,14 @@ public class FloorRunnerManager : MonoBehaviour
         if (isGameOver) return;
         isGameOver = true;
 
-        // Dừng ngay nhạc nền khi thua
         if (bgmSource != null)
-        {
             bgmSource.Stop();
-        }
 
-        // Phát âm thanh thua (nếu có)
         if (sfxSource != null && gameOverClip != null)
-        {
             sfxSource.PlayOneShot(gameOverClip);
-        }
 
         if (gameOverPanel != null)
-        {
             gameOverPanel.SetActive(true);
-        }
     }
 
     public void ApplyThemeAndBuildScenery()
@@ -362,18 +355,6 @@ public class FloorRunnerManager : MonoBehaviour
         if (sceneryRoot != null)
             Destroy(sceneryRoot.gameObject);
         sceneryItems.Clear();
-
-        Camera cam = Camera.main;
-        if (cam != null)
-        {
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            if (selectedTheme == EnvironmentTheme.Forest)
-                cam.backgroundColor = new Color(0.55f, 0.82f, 0.62f);
-            else if (selectedTheme == EnvironmentTheme.City)
-                cam.backgroundColor = new Color(0.16f, 0.22f, 0.36f);
-            else
-                cam.backgroundColor = new Color(0.35f, 0.78f, 0.96f);
-        }
 
         if (!autoGenerateScenery) return;
 
@@ -389,7 +370,7 @@ public class FloorRunnerManager : MonoBehaviour
 
     private void CreateSceneryItem(int side, float zPos, int index)
     {
-        float xOffset = side * Random.Range(4.8f, 7.2f);
+        float xOffset = side * Random.Range(5.2f, 7.5f);
         GameObject item = new GameObject($"Scenery_{selectedTheme}_{side}_{index}");
         item.transform.SetParent(sceneryRoot);
         item.transform.position = new Vector3(xOffset, 0f, zPos);
@@ -400,57 +381,42 @@ public class FloorRunnerManager : MonoBehaviour
             Destroy(trunk.GetComponent<Collider>());
             trunk.transform.SetParent(item.transform, false);
             trunk.transform.localPosition = new Vector3(0f, 0.8f, 0f);
-            trunk.transform.localScale = new Vector3(0.35f, 0.8f, 0.35f);
+            trunk.transform.localScale = new Vector3(0.32f, 0.8f, 0.32f);
             SetUnlitColor(trunk, new Color(0.42f, 0.26f, 0.13f));
 
             GameObject crown = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             Destroy(crown.GetComponent<Collider>());
             crown.transform.SetParent(item.transform, false);
-            float treeHeight = Random.Range(1.8f, 2.8f);
             crown.transform.localPosition = new Vector3(0f, 1.9f, 0f);
-            crown.transform.localScale = new Vector3(1.6f, treeHeight, 1.6f);
-            SetUnlitColor(crown, new Color(0.12f, Random.Range(0.48f, 0.68f), 0.20f));
+            crown.transform.localScale = new Vector3(1.5f, 2.1f, 1.5f);
+            SetUnlitColor(crown, new Color(0.15f, 0.58f, 0.22f));
         }
         else if (selectedTheme == EnvironmentTheme.City)
         {
             GameObject building = GameObject.CreatePrimitive(PrimitiveType.Cube);
             Destroy(building.GetComponent<Collider>());
             building.transform.SetParent(item.transform, false);
-            float h = Random.Range(3.2f, 7.5f);
-            float w = Random.Range(1.6f, 2.5f);
+            float h = Random.Range(3.2f, 6.8f);
             building.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
-            building.transform.localScale = new Vector3(w, h, w);
-
-            Color[] cityColors = {
-                new Color(0.28f, 0.35f, 0.48f),
-                new Color(0.36f, 0.44f, 0.58f),
-                new Color(0.22f, 0.48f, 0.62f)
-            };
-            SetUnlitColor(building, cityColors[index % cityColors.Length]);
+            building.transform.localScale = new Vector3(1.8f, h, 1.8f);
+            SetUnlitColor(building, new Color(0.28f, 0.36f, 0.50f));
         }
         else
         {
-            GameObject sand = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            Destroy(sand.GetComponent<Collider>());
-            sand.transform.SetParent(item.transform, false);
-            sand.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-            sand.transform.localScale = new Vector3(3.2f, 0.1f, scenerySpacing);
-            SetUnlitColor(sand, new Color(0.96f, 0.85f, 0.52f));
-
             GameObject palmTrunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             Destroy(palmTrunk.GetComponent<Collider>());
             palmTrunk.transform.SetParent(item.transform, false);
             palmTrunk.transform.localPosition = new Vector3(0f, 1.3f, 0f);
             palmTrunk.transform.localRotation = Quaternion.Euler(0f, 0f, -side * 12f);
-            palmTrunk.transform.localScale = new Vector3(0.25f, 1.3f, 0.25f);
+            palmTrunk.transform.localScale = new Vector3(0.24f, 1.3f, 0.24f);
             SetUnlitColor(palmTrunk, new Color(0.55f, 0.38f, 0.20f));
 
             GameObject leaves = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             Destroy(leaves.GetComponent<Collider>());
             leaves.transform.SetParent(item.transform, false);
-            leaves.transform.localPosition = new Vector3(side * 0.35f, 2.6f, 0f);
-            leaves.transform.localScale = new Vector3(1.9f, 0.55f, 1.9f);
-            SetUnlitColor(leaves, new Color(0.20f, 0.72f, 0.28f));
+            leaves.transform.localPosition = new Vector3(side * 0.3f, 2.5f, 0f);
+            leaves.transform.localScale = new Vector3(1.8f, 0.5f, 1.8f);
+            SetUnlitColor(leaves, new Color(0.22f, 0.72f, 0.30f));
         }
 
         sceneryItems.Add(item.transform);
