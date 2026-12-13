@@ -1481,7 +1481,7 @@ MonoBehaviour:
   bgmSource: {fileID: 841096156}
   sfxSource: {fileID: 833167045}
   coinClip: {fileID: 8300000, guid: 33bbf43862a995e47bba4d83d96ac809, type: 3}
-  gameOverClip: {fileID: 0}
+  gameOverClip: {fileID: 8300000, guid: 7989991676938864da8b869aede0daf9, type: 3}
   selectedTheme: 0
   autoGenerateScenery: 1
   sceneryPairsCount: 14
@@ -2682,8 +2682,8 @@ MonoBehaviour:
   bgmSource: {fileID: 841096156}
   sfxSource: {fileID: 833167045}
   coinClip: {fileID: 8300000, guid: 33bbf43862a995e47bba4d83d96ac809, type: 3}
-  gameOverClip: {fileID: 0}
-  selectedTheme: 0
+  gameOverClip: {fileID: 8300000, guid: 7989991676938864da8b869aede0daf9, type: 3}
+  selectedTheme: 2
   autoGenerateScenery: 1
   sceneryPairsCount: 14
   scenerySpacing: 5.5

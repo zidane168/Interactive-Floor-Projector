@@ -7,9 +7,9 @@ public class FloorRunnerManager : MonoBehaviour
 {
     public enum EnvironmentTheme
     {
-        Forest, // Khu rừng xanh
-        City,   // Thành phố hiện đại
-        Beach   // Bãi biển nắng vàng
+        Forest,
+        City,
+        Beach
     }
 
     [Header("Tham chiếu Player & UDP")]
@@ -46,13 +46,12 @@ public class FloorRunnerManager : MonoBehaviour
     public AudioClip coinClip;
     public AudioClip gameOverClip;
 
-    [Header("Cảnh quan môi trường (Rừng / Thành phố / Bãi biển)")]
+    [Header("Cảnh quan môi trường")]
     public EnvironmentTheme selectedTheme = EnvironmentTheme.Forest;
     public bool autoGenerateScenery = true;
     public int sceneryPairsCount = 14;
     public float scenerySpacing = 5.5f;
 
-    // Trạng thái ván chơi
     private int targetLane = 1;
     private int score = 0;
     private float distanceKm = 0f;
@@ -67,59 +66,44 @@ public class FloorRunnerManager : MonoBehaviour
 
     private void Start()
     {
-        ResetRunStats();
         ApplyThemeAndBuildScenery();
-
-        if (bgmSource != null)
-        {
-            bgmSource.loop = true;
-            if (!bgmSource.isPlaying)
-                bgmSource.Play();
-        }
+        ResetRunStats(startMusic: true);
     }
 
     private void Update()
     {
+        // Khi đang thua: chỉ lắng nghe phím R để chơi lại, không tăng score/km/thời gian
         if (isGameOver)
         {
-            if (Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.Space))
+            if (Input.GetKeyDown(KeyCode.R))
             {
                 RestartGame();
             }
             return;
         }
 
-        // 1. Cộng dồn thời gian (mili-giây) và quãng đường (km)
+        // Cộng dồn thời gian (mili-giây) và quãng đường (km) khi đang chạy
         elapsedTime += Time.deltaTime;
-        // Quy đổi tốc độ Unity sang km/h thực tế để số km tăng mượt và rõ ràng
-        float simulatedSpeedKmh = moveSpeed * 3.0f; // Ví dụ moveSpeed = 12 -> 36 km/h
+        float simulatedSpeedKmh = moveSpeed * 3.0f;
         distanceKm += (simulatedSpeedKmh / 3600f) * Time.deltaTime;
 
         UpdateHudUI();
 
-        // 2. Điều khiển làn & di chuyển nhân vật
         HandleLaneInput();
         MovePlayerToLane();
-
-        // 3. Sinh coin & rào chắn
         HandleSpawning();
-
-        // 4. Di chuyển vật thể, cảnh quan & kiểm tra va chạm
         UpdateObjectsAndCollisions();
         UpdateSceneryMovement();
     }
 
-    /// <summary>
-    /// Reset toàn bộ điểm, km, thời gian và dọn vật thể cũ khi bắt đầu / chơi lại
-    /// </summary>
-    public void ResetRunStats()
+    public void ResetRunStats(bool startMusic)
     {
         score = 0;
         distanceKm = 0f;
         elapsedTime = 0f;
-        isGameOver = false;
         spawnTimer = 0f;
         targetLane = 1;
+        isGameOver = false;
 
         if (gameOverPanel != null)
             gameOverPanel.SetActive(false);
@@ -134,15 +118,22 @@ public class FloorRunnerManager : MonoBehaviour
         ClearList(activeCoins);
         ClearList(activeBarriers);
         UpdateHudUI();
+
+        if (bgmSource != null)
+        {
+            bgmSource.loop = true;
+            if (startMusic)
+            {
+                bgmSource.Stop();
+                bgmSource.Play();
+            }
+        }
     }
 
     public void RestartGame()
     {
         Time.timeScale = 1f;
-        ResetRunStats();
-
-        if (bgmSource != null && !bgmSource.isPlaying)
-            bgmSource.Play();
+        ResetRunStats(startMusic: true);
     }
 
     public void ReloadWholeScene()
@@ -159,7 +150,6 @@ public class FloorRunnerManager : MonoBehaviour
         int seconds = Mathf.FloorToInt(elapsedTime % 60f);
         int milliseconds = Mathf.FloorToInt((elapsedTime * 1000f) % 1000f);
 
-        // Hiển thị cùng 1 hàng trên cùng: SCORE | KM | THỜI GIAN (ms)
         scoreText.text = $"SCORE: {score}   |   KM: {distanceKm:F3} km   |   TIME: {minutes:00}:{seconds:00}.{milliseconds:000}";
     }
 
@@ -211,7 +201,6 @@ public class FloorRunnerManager : MonoBehaviour
             barrierLane = (coinLane + 1) % laneX.Length;
         }
 
-        // Sinh coin (+10 điểm mỗi túi)
         if (coinPrefab != null)
         {
             Vector3 cPos = new Vector3(laneX[coinLane], 0.65f, spawnZ);
@@ -219,7 +208,6 @@ public class FloorRunnerManager : MonoBehaviour
             activeCoins.Add(c);
         }
 
-        // Sinh rào chắn với tỷ lệ vừa phải
         if (barrierPrefab != null && Random.value <= barrierSpawnChance)
         {
             Vector3 bPos = new Vector3(laneX[barrierLane], 0f, spawnZ);
@@ -232,7 +220,6 @@ public class FloorRunnerManager : MonoBehaviour
     {
         Vector3 playerPos = player != null ? player.position : Vector3.zero;
 
-        // Xử lý Coin
         for (int i = activeCoins.Count - 1; i >= 0; i--)
         {
             GameObject c = activeCoins[i];
@@ -252,11 +239,9 @@ public class FloorRunnerManager : MonoBehaviour
 
             if (distXZ <= coinCollectRadius)
             {
-                // Cộng 10 điểm mỗi lần ăn coin
                 score += 10;
                 UpdateHudUI();
 
-                // Kích hoạt hiệu ứng nổ rực rỡ ngay tại vị trí ăn coin
                 TriggerCoinExplosion(c.transform.position);
 
                 if (sfxSource != null && coinClip != null)
@@ -274,7 +259,6 @@ public class FloorRunnerManager : MonoBehaviour
             }
         }
 
-        // Xử lý Barrier
         for (int i = activeBarriers.Count - 1; i >= 0; i--)
         {
             GameObject b = activeBarriers[i];
@@ -305,9 +289,6 @@ public class FloorRunnerManager : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Tạo hiệu ứng nổ vàng lấp lánh ngay tại chỗ ăn coin (kể cả khi chưa gắn Prefab FX)
-    /// </summary>
     private void TriggerCoinExplosion(Vector3 pos)
     {
         if (coinCollectFx != null)
@@ -318,7 +299,6 @@ public class FloorRunnerManager : MonoBehaviour
             return;
         }
 
-        // Tự động tạo ParticleSystem nổ hạt vàng nếu chưa gán coinCollectFx
         GameObject fxObj = new GameObject("CoinBurstFX");
         fxObj.transform.position = pos + Vector3.up * 0.2f;
 
@@ -356,17 +336,27 @@ public class FloorRunnerManager : MonoBehaviour
 
     private void TriggerGameOver()
     {
+        if (isGameOver) return;
         isGameOver = true;
+
+        // Dừng ngay nhạc nền khi thua
+        if (bgmSource != null)
+        {
+            bgmSource.Stop();
+        }
+
+        // Phát âm thanh thua (nếu có)
         if (sfxSource != null && gameOverClip != null)
+        {
             sfxSource.PlayOneShot(gameOverClip);
+        }
 
         if (gameOverPanel != null)
+        {
             gameOverPanel.SetActive(true);
+        }
     }
 
-    /// <summary>
-    /// Dựng màu bầu trời & các vật thể cảnh quan 2 bên đường chạy theo Theme
-    /// </summary>
     public void ApplyThemeAndBuildScenery()
     {
         if (sceneryRoot != null)
@@ -378,11 +368,11 @@ public class FloorRunnerManager : MonoBehaviour
         {
             cam.clearFlags = CameraClearFlags.SolidColor;
             if (selectedTheme == EnvironmentTheme.Forest)
-                cam.backgroundColor = new Color(0.55f, 0.82f, 0.62f); // Xanh rừng dịu mắt
+                cam.backgroundColor = new Color(0.55f, 0.82f, 0.62f);
             else if (selectedTheme == EnvironmentTheme.City)
-                cam.backgroundColor = new Color(0.16f, 0.22f, 0.36f); // Xanh đêm/hoàng hôn thành phố
+                cam.backgroundColor = new Color(0.16f, 0.22f, 0.36f);
             else
-                cam.backgroundColor = new Color(0.35f, 0.78f, 0.96f); // Xanh trời biển tươi sáng
+                cam.backgroundColor = new Color(0.35f, 0.78f, 0.96f);
         }
 
         if (!autoGenerateScenery) return;
@@ -392,8 +382,8 @@ public class FloorRunnerManager : MonoBehaviour
         for (int i = 0; i < sceneryPairsCount; i++)
         {
             float zPos = despawnZ + i * scenerySpacing;
-            CreateSceneryItem(-1, zPos, i); // Bên trái đường
-            CreateSceneryItem(1, zPos, i);  // Bên phải đường
+            CreateSceneryItem(-1, zPos, i);
+            CreateSceneryItem(1, zPos, i);
         }
     }
 
@@ -406,7 +396,6 @@ public class FloorRunnerManager : MonoBehaviour
 
         if (selectedTheme == EnvironmentTheme.Forest)
         {
-            // Thân cây nâu + Tán thông xanh
             GameObject trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             Destroy(trunk.GetComponent<Collider>());
             trunk.transform.SetParent(item.transform, false);
@@ -424,7 +413,6 @@ public class FloorRunnerManager : MonoBehaviour
         }
         else if (selectedTheme == EnvironmentTheme.City)
         {
-            // Tòa nhà cao tầng nhiều màu sắc
             GameObject building = GameObject.CreatePrimitive(PrimitiveType.Cube);
             Destroy(building.GetComponent<Collider>());
             building.transform.SetParent(item.transform, false);
@@ -440,9 +428,8 @@ public class FloorRunnerManager : MonoBehaviour
             };
             SetUnlitColor(building, cityColors[index % cityColors.Length]);
         }
-        else // Beach
+        else
         {
-            // Bãi cát vàng + Cây dừa nghiêng
             GameObject sand = GameObject.CreatePrimitive(PrimitiveType.Cube);
             Destroy(sand.GetComponent<Collider>());
             sand.transform.SetParent(item.transform, false);
